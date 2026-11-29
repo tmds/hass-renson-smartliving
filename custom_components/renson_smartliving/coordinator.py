@@ -191,11 +191,7 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Convert a timezone-aware datetime to a naive gateway
         wall-clock ISO string, as expected in thermostat control
         payloads."""
-        return (
-            value.astimezone(self._gw_timezone())
-            .replace(tzinfo=None)
-            .isoformat()
-        )
+        return value.astimezone(self._gw_timezone()).replace(tzinfo=None).isoformat()
 
     def resolve_entity_naming(
         self,
@@ -297,9 +293,7 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_set_updated_data(data)
         if not self._config_loaded:
             self._config_loaded = True
-            async_dispatcher_send(
-                self.hass, signal_config_loaded(self.entry.entry_id)
-            )
+            async_dispatcher_send(self.hass, signal_config_loaded(self.entry.entry_id))
 
     def _update_initial_state(self, data: dict[str, Any]) -> None:
         """Store initial output and shutter state from REST calls."""
@@ -318,25 +312,10 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "position": info.get("actual_position"),
             }
 
-        # Seed sensor values from REST: the gateway only pushes
-        # SENSOR_CHANGE events on an actual value change, so without a
-        # REST seed sensors stay unknown after a (re)start until their
-        # value happens to change.
-        seeded = []
         for status in data.get("sensor_status", []):
             if status.get("value") is not None:
-                sensor_id = int(status["id"])
-                self._sensor_values[sensor_id] = status["value"]
-                seeded.append(sensor_id)
-        for sensor_id in seeded:
-            async_dispatcher_send(
-                self.hass,
-                signal_entity_event(
-                    "SENSOR_CHANGE", sensor_id, self.entry.entry_id
-                ),
-            )
+                self._sensor_values[int(status["id"])] = status["value"]
 
-        # Thermostats: the V1 control list holds config and status.
         self.thermostats = data.get("THERMOSTAT_CONTROL", [])
         for thermostat in self.thermostats:
             status = thermostat.get("status")
@@ -372,9 +351,7 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             input_id = event_data["id"]
             async_dispatcher_send(
                 self.hass,
-                signal_entity_event(
-                    event_type, input_id, self.entry.entry_id
-                ),
+                signal_entity_event(event_type, input_id, self.entry.entry_id),
                 event_data.get("status", False),
             )
         elif event_type == "THERMOSTAT_CHANGE":
