@@ -63,7 +63,9 @@ SERVICE_SET_OVERRIDE_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_ENTITY_ID): cv.entity_ids,
         vol.Required("temperature"): vol.Coerce(float),
-        vol.Exclusive("hours", "expiration"): vol.Coerce(float),
+        vol.Exclusive("hours", "expiration"): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=48)
+        ),
         vol.Exclusive("until", "expiration"): cv.time,
         vol.Exclusive("permanent", "expiration"): cv.boolean,
     }

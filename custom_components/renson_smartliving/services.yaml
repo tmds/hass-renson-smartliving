@@ -83,7 +83,9 @@ set_thermostat_override:
           step: 0.5
     hours:
       name: Hours
-      description: Override expires this many hours from now.
+      description: >-
+        Override expires this many hours from now.
+        0 keeps the override until changed manually (same as permanent).
       required: false
       selector:
         number:
