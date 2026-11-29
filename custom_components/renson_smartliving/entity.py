@@ -77,8 +77,9 @@ class OpenMoticsEntity(CoordinatorEntity[OpenMoticsCoordinator]):
         ent_reg = er.async_get(self.hass)
         updates: dict[str, Any] = {"name": self._naming.friendly_name}
         if self.om_room_id is not None:
+            entry = ent_reg.async_get(self.entity_id)
             area_id = self.coordinator.room_to_area.get(self.om_room_id)
-            if area_id:
+            if area_id and entry is not None and entry.area_id is None:
                 updates["area_id"] = area_id
         ent_reg.async_update_entity(self.entity_id, **updates)
 

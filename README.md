@@ -4,7 +4,7 @@ Home Assistant integration for Renson Smart Living (OpenMotics) gateways.
 
 The integration synchronizes the Smart Living system configuration to Home Assistant. The configuration is re-applied each time the configuration loads. This happens when a connection is established. The user can also do this through the Home Assistant UI by clicking 'Reload' on the configuration item.
 
-Rooms are added if they do not exist in home assistant.
+Rooms are added if they do not exist in Home Assistant. The gateway room is used as the default area for entities without an area. Existing entity area assignments in Home Assistant are preserved on reload.
 
 The OpenMotics "entities" are mapped as follows to Home Assistant entities:
 
