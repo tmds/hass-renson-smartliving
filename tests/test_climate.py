@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
 from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -106,9 +107,8 @@ async def test_set_temperature_sends_expiration(
     climate = _make_climate(coordinator)
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
-    coordinator.client.get_timezone = AsyncMock(return_value="Europe/Brussels")
 
-    before = datetime.now()
+    await _freeze_now(climate, datetime(2026, 1, 15, 12, 0, tzinfo=GW_TZ))
     await climate.async_set_temperature(temperature=21.5)
 
     args = coordinator.client.set_thermostat_control.call_args
@@ -117,7 +117,7 @@ async def test_set_temperature_sends_expiration(
     assert payload["setpoint"] == 21.5
     expires = datetime.fromisoformat(payload["preset_expiration"])
     assert expires.tzinfo is None
-    assert before + timedelta(hours=1.9) < expires < before + timedelta(hours=2.1)
+    assert expires == datetime(2026, 1, 15, 14, 0)
 
 
 async def test_set_hvac_mode(coordinator: OpenMoticsCoordinator) -> None:
@@ -386,6 +386,18 @@ def test_seconds_to_time_edges() -> None:
     assert seconds_to_time(43200) == "12:00"
 
 
+GW_TZ = ZoneInfo("Europe/Brussels")
+
+
+async def _freeze_now(climate: OpenMoticsClimate, when: datetime) -> None:
+    """Freeze the gateway clock async_apply_override computes from.
+
+    The payload expiration is a naive gateway-wall-clock datetime, so
+    tests must not compare it against the machine's local now.
+    """
+    climate._now_gw = AsyncMock(return_value=when)
+
+
 async def test_apply_override_hours(
     coordinator: OpenMoticsCoordinator,
 ) -> None:
@@ -394,16 +406,15 @@ async def test_apply_override_hours(
     climate = _make_climate(coordinator)
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
-    coordinator.client.get_timezone = AsyncMock(return_value="Europe/Brussels")
 
-    before = datetime.now()
+    await _freeze_now(climate, datetime(2026, 1, 15, 12, 0, tzinfo=GW_TZ))
     await climate.async_apply_override(21.0, hours=0.5)
 
     thermostat_id, payload = coordinator.client.set_thermostat_control.call_args.args
     assert thermostat_id == 0
     assert payload["setpoint"] == 21.0
     expires = datetime.fromisoformat(payload["preset_expiration"])
-    assert before + timedelta(minutes=29) < expires < before + timedelta(minutes=31)
+    assert expires == datetime(2026, 1, 15, 12, 30)
 
 
 async def test_apply_override_until_today(
@@ -414,14 +425,13 @@ async def test_apply_override_until_today(
     climate = _make_climate(coordinator)
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
-    coordinator.client.get_timezone = AsyncMock(return_value="Europe/Brussels")
 
+    await _freeze_now(climate, datetime(2026, 1, 15, 12, 0, tzinfo=GW_TZ))
     await climate.async_apply_override(21.0, until=time(23, 45))
 
     payload = coordinator.client.set_thermostat_control.call_args.args[1]
     expires = datetime.fromisoformat(payload["preset_expiration"])
-    assert (expires.hour, expires.minute) == (23, 45)
-    assert expires.date() in (datetime.now().date(),)
+    assert expires == datetime(2026, 1, 15, 23, 45)
 
 
 async def test_apply_override_until_tomorrow(
@@ -432,14 +442,13 @@ async def test_apply_override_until_tomorrow(
     climate = _make_climate(coordinator)
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
-    coordinator.client.get_timezone = AsyncMock(return_value="Europe/Brussels")
 
+    await _freeze_now(climate, datetime(2026, 1, 15, 12, 0, tzinfo=GW_TZ))
     await climate.async_apply_override(21.0, until=time(0, 5))
 
     payload = coordinator.client.set_thermostat_control.call_args.args[1]
     expires = datetime.fromisoformat(payload["preset_expiration"])
-    assert (expires.hour, expires.minute) == (0, 5)
-    assert expires.date() != datetime.now().date() or expires > datetime.now()
+    assert expires == datetime(2026, 1, 16, 0, 5)
 
 
 async def test_apply_override_permanent(
