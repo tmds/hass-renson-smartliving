@@ -13,15 +13,13 @@
  *   entity: climate.keuken
  *   features: []            # optional, forwarded to the native card
  */
-import { t } from "./renson-smartliving-common.js?v=2";
+import { t } from "./renson-smartliving-common.js";
 
 const PRESETS = [
   { ha: "auto", key: "auto" },
   { ha: "away", key: "away" },
   { ha: "none", key: "manual" },
 ];
-
-const QUICK_HOURS = [1, 2, 4, 8, 12, 14];
 
 class RensonClimateCard extends HTMLElement {
   static getStubConfig() {
