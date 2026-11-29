@@ -46,10 +46,6 @@ class RensonClimateCard extends HTMLElement {
     const prevTemp = this._lastTemp;
     this._hass = hass;
     const lang = (hass.locale && hass.locale.language) || "en";
-    if (lang !== this._lang && this.renderRoot) {
-      this._lang = lang;
-      this._renderPresets();
-    }
     this._lang = lang;
     if (this._tile) {
       this._tile.hass = hass;
