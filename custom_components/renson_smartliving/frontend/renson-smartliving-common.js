@@ -24,6 +24,7 @@ const STRINGS = {
     all: "All",
     add_setpoint: "+ Add setpoint",
     no_setpoints: "No setpoints for this day yet",
+    duplicate_time: "A setpoint at this time already exists",
     remove: "Remove",
     away: "Away",
     lead_time: "Lead time",
@@ -61,6 +62,7 @@ const STRINGS = {
     all: "Alle",
     add_setpoint: "+ Setpoint toevoegen",
     no_setpoints: "Nog geen setpoints voor deze dag",
+    duplicate_time: "Er bestaat al een setpoint op dit tijdstip",
     remove: "Verwijderen",
     away: "Afwezig",
     lead_time: "Aanlooptijd",
@@ -127,6 +129,63 @@ export function dayLabels(lang) {
 export function dayLabel(lang, key) {
   const pair = dayLabels(lang).find(([d]) => d === key);
   return pair ? pair[1] : key;
+}
+
+/* ------------------------------------------------------------------ */
+/* Home Assistant timezone helpers                                      */
+/*                                                                      */
+/* Schedules and heating times are home times: "today" and the now-mark */
+/* must follow the HA timezone (hass.config.time_zone), not the         */
+/* browser's, so a dashboard viewed from another timezone still shows   */
+/* the home situation.                                                  */
+/* ------------------------------------------------------------------ */
+
+export function haTimeZone(hass) {
+  return (hass && hass.config && hass.config.time_zone) || null;
+}
+
+export function tzOffsetMs(tz, date) {
+  // Offset (ms) that tz is ahead of UTC at the given instant.
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+  const p = {};
+  dtf.formatToParts(date).forEach((x) => { p[x.type] = x.value; });
+  const asUTC = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  return asUTC - date.getTime();
+}
+
+export function wallToInstant(tz, wallMs) {
+  // Instant at which tz shows the wall-clock time packed into wallMs
+  // (wall-clock fields expressed as if UTC). Two passes to land on
+  // the right side of a DST transition.
+  let instant = wallMs - tzOffsetMs(tz, new Date(wallMs));
+  instant = wallMs - tzOffsetMs(tz, new Date(instant));
+  return instant;
+}
+
+export function haWallClock(hass) {
+  // The HA wall-clock time as a UTC-based Date: getUTCHours() etc.
+  // give the HA-local fields regardless of the browser timezone.
+  // Falls back to the browser clock when no HA timezone is known.
+  const tz = haTimeZone(hass);
+  const now = new Date();
+  if (!tz) return now;
+  return new Date(now.getTime() + tzOffsetMs(tz, now));
+}
+
+export function haNowPct(hass) {
+  // Position of "now" within the day, in the HA timezone (0-100).
+  const w = haWallClock(hass);
+  return ((w.getUTCHours() * 60 + w.getUTCMinutes()) / 1440) * 100;
+}
+
+export function haTodayKey(hass) {
+  // The current day key ("mon".."sun") in the HA timezone.
+  const w = haWallClock(hass);
+  return ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][(w.getUTCDay() + 6) % 7];
 }
 
 /* ------------------------------------------------------------------ */

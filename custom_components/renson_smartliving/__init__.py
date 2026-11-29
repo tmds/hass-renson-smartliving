@@ -4,7 +4,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from homeassistant.components.http import StaticPathConfig
@@ -18,6 +18,9 @@ from homeassistant.helpers.typing import ConfigType
 from .api import OpenMoticsClient
 from .const import CONF_HOST, DAY_KEYS, DOMAIN, PLATFORMS
 from .coordinator import GatewayInfo, OpenMoticsCoordinator
+
+if TYPE_CHECKING:
+    from .climate import OpenMoticsClimate
 from .sync import SyncLoop
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,27 +74,41 @@ SERVICE_SET_OVERRIDE_SCHEMA = vol.Schema(
     }
 )
 
-def _resolve_thermostat(
-    hass: HomeAssistant, entity_id: str
-) -> tuple[OpenMoticsCoordinator, int]:
-    """Resolve a climate entity id to its coordinator and thermostat id."""
+
+def _climate_entity(hass: HomeAssistant, entity_id: str) -> OpenMoticsClimate:
+    """Resolve a climate entity id to its entity instance."""
     registry: dict[str, Any] = hass.data.setdefault(DOMAIN, {}).setdefault(
         "climate_entities", {}
     )
     entity = registry.get(entity_id)
     if entity is None:
         raise ValueError(f"Unknown OpenMotics climate entity: {entity_id}")
+    return entity
+
+
+def _resolve_thermostat(
+    hass: HomeAssistant, entity_id: str
+) -> tuple[OpenMoticsCoordinator, int]:
+    """Resolve a climate entity id to its coordinator and thermostat id."""
+    entity = _climate_entity(hass, entity_id)
     return entity.coordinator, entity.thermostat_id
 
 
 def _convert_setpoints(setpoints: list[dict[str, Any]]) -> dict[int, Any]:
-    """Convert a setpoint list to the gateway seconds-keyed format."""
+    """Convert a setpoint list to the gateway seconds-keyed format.
+
+    Raises on duplicate times: the gateway format is keyed on seconds,
+    so duplicates would silently collapse and drop a setpoint.
+    """
     from .climate import time_to_seconds
 
-    return {
-        time_to_seconds(str(sp["time"])): sp["temperature"]
-        for sp in setpoints
-    }
+    out: dict[int, Any] = {}
+    for sp in setpoints:
+        seconds = time_to_seconds(str(sp["time"]))
+        if seconds in out:
+            raise ValueError(f"Duplicate setpoint time: {sp['time']}")
+        out[seconds] = sp["temperature"]
+    return out
 
 
 def _build_schedule_payload(
@@ -133,14 +150,16 @@ def _update_local_config(
         if thermostat.get("id") == thermostat_id:
             thermostat.update(updates)
             break
-    coordinator._signal_entity("THERMOSTAT_CHANGE", thermostat_id)  # noqa: SLF001
+    coordinator.signal_entity("THERMOSTAT_CHANGE", thermostat_id)
 
 
 async def _async_set_schedule(call: ServiceCall) -> None:
     week = call.data.get("week")
     setpoints = call.data.get("setpoints")
-    if week is None and setpoints is None:
-        raise ValueError("Provide setpoints or week")
+    # An empty setpoints list would replace the listed days (or the
+    # whole week) with an empty schedule: require actual setpoints.
+    if week is None and not setpoints:
+        raise ValueError("Provide a non-empty setpoints list or a week")
     for entity_id in call.data[ATTR_ENTITY_ID]:
         coordinator, thermostat_id = _resolve_thermostat(
             call.hass, entity_id
@@ -203,12 +222,7 @@ async def _async_set_override(call: ServiceCall) -> None:
     """
     temperature = call.data["temperature"]
     for entity_id in call.data[ATTR_ENTITY_ID]:
-        registry: dict[str, Any] = call.hass.data.setdefault(DOMAIN, {}).setdefault(
-            "climate_entities", {}
-        )
-        entity = registry.get(entity_id)
-        if entity is None:
-            raise ValueError(f"Unknown renson_smartliving climate entity: {entity_id}")
+        entity = _climate_entity(call.hass, entity_id)
         await entity.async_apply_override(
             temperature,
             hours=call.data.get("hours"),

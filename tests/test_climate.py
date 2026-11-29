@@ -357,8 +357,31 @@ async def test_set_schedule_requires_setpoints_or_week() -> None:
     call.data = {"entity_id": ["climate.living"]}
     call.hass = MagicMock()
 
-    with pytest.raises(ValueError, match="setpoints or week"):
+    with pytest.raises(ValueError, match="non-empty setpoints list or a week"):
         await _async_set_schedule(call)
+
+
+async def test_set_schedule_rejects_empty_setpoints() -> None:
+    """An empty setpoints list would wipe the schedule: rejected."""
+    from custom_components.renson_smartliving.__init__ import _async_set_schedule
+
+    call = MagicMock()
+    call.data = {"entity_id": ["climate.living"], "setpoints": [], "days": ["mon"]}
+    call.hass = MagicMock()
+
+    with pytest.raises(ValueError, match="non-empty setpoints list or a week"):
+        await _async_set_schedule(call)
+
+
+def test_convert_setpoints_rejects_duplicate_times() -> None:
+    """Duplicate times would silently collapse in the gateway format."""
+    from custom_components.renson_smartliving.__init__ import _convert_setpoints
+
+    with pytest.raises(ValueError, match="Duplicate setpoint time: 07:00"):
+        _convert_setpoints([
+            {"time": "07:00", "temperature": 19},
+            {"time": "07:00", "temperature": 20},
+        ])
 
 
 async def test_set_config_requires_a_field() -> None:

@@ -11,7 +11,14 @@
  *   type: custom:renson-smartliving-thermostat-config-card
  *   entity: climate.praktijk
  */
-import { t, esc, shortName, dayLabels, dayLabel } from "./renson-smartliving-common.js";
+import {
+  t,
+  esc,
+  shortName,
+  dayLabels,
+  dayLabel,
+  haNowPct,
+} from "./renson-smartliving-common.js";
 
 class RensonThermostatConfigCard extends HTMLElement {
   static getStubConfig() {
@@ -23,6 +30,7 @@ class RensonThermostatConfigCard extends HTMLElement {
     this._hass = hass;
     this._lang = (hass.locale && hass.locale.language) || this._lang || "en";
     if (!prev || !this._edit) this._render();
+    else this._renderLive();
   }
 
   _t(key, params) {
@@ -37,7 +45,12 @@ class RensonThermostatConfigCard extends HTMLElement {
     this._selectedDay = "mon";
     this._edit = null;
     this._savedFlash = "";
-    this.renderRoot = this.attachShadow({ mode: "open" });
+    this._cfgDirty = false;
+    // The dashboard editor calls setConfig again on the same element
+    // when card options change: only attach the shadow root once.
+    if (!this.renderRoot) {
+      this.renderRoot = this.attachShadow({ mode: "open" });
+    }
   }
 
   getCardSize() {
@@ -74,11 +87,44 @@ class RensonThermostatConfigCard extends HTMLElement {
     if (!this._edit) {
       const s = this._schedule(entity);
       this._edit = JSON.parse(JSON.stringify(s));
-      for (const [day] of this._days()) {
+      this._spSeq = 0;
+      for (const day of Object.keys(this._edit)) {
         if (!this._edit[day]) this._edit[day] = [];
+        // Rows are identified by id, not by time: a shared time never
+        // makes an edit or delete hit the wrong row.
+        for (const sp of this._edit[day]) sp.id = this._spSeq++;
       }
     }
     return this._edit;
+  }
+
+  _renderLive() {
+    // Refresh the live regions (header temperature, now-mark, config
+    // inputs) without re-rendering, so open edits are preserved.
+    if (!this.renderRoot) return;
+    const entity = this._entity();
+    if (!entity) return;
+    const attrs = entity.attributes || {};
+    const tEl = this.renderRoot.querySelector(".now .t");
+    if (tEl) tEl.textContent = `${attrs.current_temperature ?? "?"}°`;
+    const dEl = this.renderRoot.querySelector(".now .d");
+    if (dEl) {
+      dEl.innerHTML = `${this._t("now")}<br>` +
+        `${this._fmtTemp(attrs.temperature ?? 0)}° ${this._t("target")}`;
+    }
+    const mark = this.renderRoot.querySelector(".nowmark");
+    if (mark) mark.style.left = `${this._nowPct()}%`;
+    // Keep the away/lead inputs in sync with the entity unless the
+    // user is editing them (or has edited since the last save).
+    for (const [sel, attr] of [
+      [".away-input", "away_temperature"],
+      [".lead-input", "lead_time"],
+    ]) {
+      const input = this.renderRoot.querySelector(sel);
+      if (!input || this._cfgDirty || document.activeElement === input) continue;
+      const v = attrs[attr];
+      input.value = v === null || v === undefined ? "" : v;
+    }
   }
 
   _saveSchedule() {
@@ -111,6 +157,9 @@ class RensonThermostatConfigCard extends HTMLElement {
     this._hass.callService(
       "renson_smartliving", "set_thermostat_config", data
     );
+    // Saved: let later hass updates refresh the inputs from the
+    // entity attributes instead of keeping them marked as edited.
+    this._cfgDirty = false;
     this._flash(this._t("settings_saved"));
   }
 
@@ -142,8 +191,7 @@ class RensonThermostatConfigCard extends HTMLElement {
   }
 
   _nowPct() {
-    const now = new Date();
-    return ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
+    return haNowPct(this._hass);
   }
 
   _fmtTemp(t) {
@@ -516,7 +564,7 @@ class RensonThermostatConfigCard extends HTMLElement {
         <div class="sp-list">
           ${rows.length === 0 ? `<div class="foot">${this._t("no_setpoints")}</div>` : ""}
           ${rows.map((r) => `
-            <div class="sp-row" data-day="${dayKey}" data-i="${r.time}">
+            <div class="sp-row" data-day="${dayKey}" data-i="${r.id}">
               <input type="time" value="${r.time}">
               <div class="stepper">
                 <button class="minus">&minus;</button>
@@ -573,15 +621,22 @@ class RensonThermostatConfigCard extends HTMLElement {
     });
     this.renderRoot.querySelector(".sp-add").addEventListener("click", () => {
       const list = edit[dayKey] || (edit[dayKey] = []);
-      list.push({ time: "07:00", temp: 19 });
+      list.push({ id: this._spSeq++, time: "07:00", temp: 19 });
       this._render();
     });
     this.renderRoot.querySelectorAll(".sp-row").forEach((row) => {
       const list = edit[row.dataset.day] || [];
-      const sp = list.find((s) => s.time === row.dataset.i);
+      const sp = list.find((s) => s.id === Number(row.dataset.i));
       if (!sp) return;
       row.querySelector("input[type=time]").addEventListener("change", (e) => {
-        sp.time = e.target.value || "00:00";
+        const v = e.target.value || "00:00";
+        if (list.some((s) => s !== sp && s.time === v)) {
+          // Duplicate times collapse on the gateway: reject the edit.
+          e.target.value = sp.time;
+          this._flash(this._t("duplicate_time"));
+          return;
+        }
+        sp.time = v;
         this._render();
       });
       row.querySelector(".minus").addEventListener("click", () => {
@@ -593,7 +648,7 @@ class RensonThermostatConfigCard extends HTMLElement {
         this._render();
       });
       row.querySelector(".del").addEventListener("click", () => {
-        const idx = list.findIndex((s) => s.time === row.dataset.i);
+        const idx = list.findIndex((s) => s.id === sp.id);
         if (idx >= 0) list.splice(idx, 1);
         this._render();
       });
@@ -602,6 +657,12 @@ class RensonThermostatConfigCard extends HTMLElement {
       .addEventListener("click", () => this._saveSchedule());
     this.renderRoot.querySelector(".cfg-save")
       .addEventListener("click", () => this._saveConfig());
+    for (const sel of [".away-input", ".lead-input"]) {
+      const input = this.renderRoot.querySelector(sel);
+      if (input) {
+        input.addEventListener("input", () => { this._cfgDirty = true; });
+      }
+    }
     this._wireCopyDialog();
   }
 }

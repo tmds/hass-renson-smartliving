@@ -13,7 +13,12 @@
  *   entity: climate.keuken
  *   features: []            # optional, forwarded to the native card
  */
-import { t } from "./renson-smartliving-common.js";
+import {
+  t,
+  haTimeZone,
+  tzOffsetMs,
+  wallToInstant,
+} from "./renson-smartliving-common.js";
 
 const PRESETS = [
   { ha: "auto", key: "auto" },
@@ -38,7 +43,11 @@ class RensonClimateCard extends HTMLElement {
       features: config.features || [],
     };
     this._tile = null;
-    this.renderRoot = this.attachShadow({ mode: "open" });
+    // The dashboard editor calls setConfig again on the same element
+    // when card options change: only attach the shadow root once.
+    if (!this.renderRoot) {
+      this.renderRoot = this.attachShadow({ mode: "open" });
+    }
     this._render();
   }
 
@@ -101,9 +110,9 @@ class RensonClimateCard extends HTMLElement {
     let baseMs;
     const tz = this._tz();
     if (tz) {
-      const off = this._tzOffsetMs(tz, new Date());
+      const off = tzOffsetMs(tz, new Date());
       const haNow = Date.now() + off; // HA wall-clock gepakt als UTC-ms
-      baseMs = this._wallToInstant(tz, Math.ceil(haNow / 1800000) * 1800000);
+      baseMs = wallToInstant(tz, Math.ceil(haNow / 1800000) * 1800000);
     } else {
       const base = new Date();
       base.setSeconds(0, 0);
@@ -171,32 +180,10 @@ class RensonClimateCard extends HTMLElement {
   // and heating times are home times regardless of where the browser
   // is. Override expirations arrive as timezone-aware timestamps, so
   // new Date() parses them to the right instant anywhere.
+  // The shared implementations live in renson-smartliving-common.js.
 
   _tz() {
-    return (this._hass && this._hass.config && this._hass.config.time_zone)
-      || null;
-  }
-
-  _tzOffsetMs(tz, date) {
-    // Offset (ms) that tz is ahead of UTC at the given instant.
-    const dtf = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz, hourCycle: "h23",
-      year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit",
-    });
-    const p = {};
-    dtf.formatToParts(date).forEach((x) => { p[x.type] = x.value; });
-    const asUTC = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
-    return asUTC - date.getTime();
-  }
-
-  _wallToInstant(tz, wallMs) {
-    // Instant at which tz shows the wall-clock time packed into wallMs
-    // (wall-clock fields expressed as if UTC). Two passes to land on
-    // the right side of a DST transition.
-    let instant = wallMs - this._tzOffsetMs(tz, new Date(wallMs));
-    instant = wallMs - this._tzOffsetMs(tz, new Date(instant));
-    return instant;
+    return haTimeZone(this._hass);
   }
 
   _fmtClock(d) {
@@ -225,11 +212,11 @@ class RensonClimateCard extends HTMLElement {
       now.setHours(h || 0, m || 0, 0, 0);
       return now;
     }
-    const off = this._tzOffsetMs(tz, new Date());
+    const off = tzOffsetMs(tz, new Date());
     const ha = new Date(Date.now() + off);
     const wall = Date.UTC(ha.getUTCFullYear(), ha.getUTCMonth(), ha.getUTCDate(),
       h || 0, m || 0, 0);
-    return new Date(this._wallToInstant(tz, wall));
+    return new Date(wallToInstant(tz, wall));
   }
 
   _renderDialog() {

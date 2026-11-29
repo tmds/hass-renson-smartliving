@@ -8,7 +8,7 @@
  *   type: custom:renson-smartliving-thermostat-card
  *   entity: climate.praktijk
  */
-import { t, shortName } from "./renson-smartliving-common.js";
+import { t, shortName, haNowPct, haTodayKey } from "./renson-smartliving-common.js";
 
 class RensonThermostatCard extends HTMLElement {
   static getStubConfig() {
@@ -30,7 +30,11 @@ class RensonThermostatCard extends HTMLElement {
     }
     this._config = config;
     this._open = false;
-    this.renderRoot = this.attachShadow({ mode: "open" });
+    // The dashboard editor calls setConfig again on the same element
+    // when card options change: only attach the shadow root once.
+    if (!this.renderRoot) {
+      this.renderRoot = this.attachShadow({ mode: "open" });
+    }
     this._renderShell();
   }
 
@@ -219,8 +223,7 @@ class RensonThermostatCard extends HTMLElement {
   }
 
   _nowPct() {
-    const now = new Date();
-    return ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
+    return haNowPct(this._hass);
   }
 
   _renderHeatmap(entity) {
@@ -229,8 +232,7 @@ class RensonThermostatCard extends HTMLElement {
     if (!heat || !mark) return;
     const attrs = entity.attributes || {};
     const src = attrs.heating_schedule || {};
-    const dayKeys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-    const today = dayKeys[(new Date().getDay() + 6) % 7];
+    const today = haTodayKey(this._hass);
     const setpoints = Object.entries(src[today] || {})
       .map(([time, temp]) => ({ time, temp: Number(temp) }))
       .sort((a, b) => this._sec(a.time) - this._sec(b.time));

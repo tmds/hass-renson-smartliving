@@ -337,7 +337,7 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "on": status.get("on", False),
                 "dimmer": status.get("value", 0),
             }
-            self._signal_entity(event_type, output_id)
+            self.signal_entity(event_type, output_id)
         elif event_type == "SHUTTER_CHANGE":
             shutter_id = event_data["id"]
             status = event_data.get("status", {})
@@ -345,11 +345,11 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "state": status.get("state", ""),
                 "position": status.get("position"),
             }
-            self._signal_entity(event_type, shutter_id)
+            self.signal_entity(event_type, shutter_id)
         elif event_type == "SENSOR_CHANGE":
             sensor_id = event_data["id"]
             self._sensor_values[sensor_id] = event_data["value"]
-            self._signal_entity(event_type, sensor_id)
+            self.signal_entity(event_type, sensor_id)
         elif event_type == "INPUT_CHANGE":
             input_id = event_data["id"]
             async_dispatcher_send(
@@ -364,10 +364,14 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             status = event_data.get("status")
             if status is not None:
                 self._store_thermostat_status(thermostat_id, status)
-                self._signal_entity(event_type, thermostat_id)
+                self.signal_entity(event_type, thermostat_id)
 
-    def _signal_entity(self, event_type: str, om_id: int) -> None:
-        """Signal the entity affected by an event."""
+    def signal_entity(self, event_type: str, om_id: int) -> None:
+        """Signal the entity affected by an event.
+
+        Public so service handlers can push attribute updates to the
+        affected entity without reaching into private state.
+        """
         async_dispatcher_send(
             self.hass,
             signal_entity_event(event_type, om_id, self.entry.entry_id),
