@@ -281,6 +281,10 @@ class OpenMoticsClient:
     async def get_shutter_status(self) -> dict[str, Any]:
         return await self.get("/get_shutter_status")
 
+    async def get_sensor_status(self) -> list[dict[str, Any]]:
+        data = await self.get("/get_sensor_status")
+        return data.get("status", [])
+
     async def get_input_configurations(self) -> list[dict[str, Any]]:
         data = await self.get("/get_input_configurations")
         return cast(list[dict[str, Any]], data.get("config", []))

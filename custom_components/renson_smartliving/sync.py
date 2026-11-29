@@ -214,8 +214,10 @@ class SyncLoop:
             # Current state
             output_status = await self._client.get_output_status()
             shutter_status = await self._client.get_shutter_status()
+            sensor_status = await self._client.get_sensor_status()
             config["output_status"] = output_status
             config["shutter_status"] = shutter_status
+            config["sensor_status"] = sensor_status
             self._on_full_update(config)
 
         except BaseException:

@@ -126,6 +126,12 @@ SAMPLE_SHUTTER_STATUS = {
     },
 }
 
+SAMPLE_SENSOR_STATUS = [
+    {"id": 21, "value": 20.5},
+    {"id": 22, "value": 49.0},
+    {"id": 30, "value": None},
+]
+
 SAMPLE_THERMOSTATS = [
     {
         "id": 0,

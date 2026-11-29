@@ -10,6 +10,7 @@ from custom_components.renson_smartliving.event import OpenMoticsEvent
 from tests.fixtures import (
     SAMPLE_CONFIG,
     SAMPLE_OUTPUT_STATUS,
+    SAMPLE_SENSOR_STATUS,
     SAMPLE_SHUTTER_STATUS,
     make_naming,
 )
@@ -131,6 +132,19 @@ async def test_update_initial_state(coordinator: OpenMoticsCoordinator) -> None:
     assert coordinator.get_output_state(1) == {"on": False, "dimmer": 0}
     assert coordinator.get_shutter_state(0) == {"state": "UP", "position": 0}
     assert coordinator.get_shutter_state(3) == {"state": "DOWN", "position": 99}
+
+
+async def test_update_initial_state_seeds_sensor_values(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    """Sensor values are seeded from REST so sensors are not unknown
+    after a restart until the gateway pushes a change."""
+    data = {"sensor_status": SAMPLE_SENSOR_STATUS}
+    coordinator._update_initial_state(data)
+
+    assert coordinator.get_sensor_value(21) == 20.5
+    assert coordinator.get_sensor_value(22) == 49.0
+    assert coordinator.get_sensor_value(30) is None
 
 
 async def test_event_entity_press(coordinator: OpenMoticsCoordinator) -> None:
