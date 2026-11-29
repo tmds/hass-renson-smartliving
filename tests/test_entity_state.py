@@ -9,7 +9,10 @@ from custom_components.renson_smartliving.coordinator import OpenMoticsCoordinat
 from custom_components.renson_smartliving.cover import OpenMoticsCover
 from custom_components.renson_smartliving.fan import OpenMoticsFan
 from custom_components.renson_smartliving.light import OpenMoticsLight
-from custom_components.renson_smartliving.sensor import OpenMoticsSensor
+from custom_components.renson_smartliving.sensor import (
+    OpenMoticsSensor,
+    OpenMoticsValveSensor,
+)
 from custom_components.renson_smartliving.switch import OpenMoticsSwitch
 from tests.fixtures import make_naming
 
@@ -48,6 +51,14 @@ def sensor(coordinator: OpenMoticsCoordinator) -> OpenMoticsSensor:
     return OpenMoticsSensor(
         coordinator=coordinator, naming=make_naming("sensor", name="Temp"),
         sensor_id=4, physical_quantity="temperature",
+    )
+
+
+@pytest.fixture
+def valve_sensor(coordinator: OpenMoticsCoordinator) -> OpenMoticsValveSensor:
+    return OpenMoticsValveSensor(
+        coordinator=coordinator, naming=make_naming("sensor", name="Valve"),
+        thermostat_id=0,
     )
 
 
@@ -161,3 +172,31 @@ def test_sensor_native_value(sensor: OpenMoticsSensor, coordinator: OpenMoticsCo
 
 def test_sensor_native_value_no_state(sensor: OpenMoticsSensor) -> None:
     assert sensor.native_value is None
+
+
+def test_valve_sensor_native_value(
+    valve_sensor: OpenMoticsValveSensor,
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    coordinator._thermostat_states[0] = {"steering_power": 40}
+    assert valve_sensor.native_value == 40.0
+
+    coordinator._thermostat_states[0] = {"steering_power": 0}
+    assert valve_sensor.native_value == 0.0
+
+    coordinator._thermostat_states[0] = {"steering_power": 100}
+    assert valve_sensor.native_value == 100.0
+
+
+def test_valve_sensor_native_value_no_state(
+    valve_sensor: OpenMoticsValveSensor,
+) -> None:
+    assert valve_sensor.native_value is None
+
+
+def test_valve_sensor_native_value_no_steering_power(
+    valve_sensor: OpenMoticsValveSensor,
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    coordinator._thermostat_states[0] = {"setpoint": 21.0}
+    assert valve_sensor.native_value is None
