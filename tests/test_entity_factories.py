@@ -19,6 +19,9 @@ from custom_components.renson_smartliving.scene import (
     create_entities as scene_create,
 )
 from custom_components.renson_smartliving.sensor import (
+    OpenMoticsValveSensor,
+)
+from custom_components.renson_smartliving.sensor import (
     create_entities as sensor_create,
 )
 from custom_components.renson_smartliving.switch import (
@@ -140,6 +143,23 @@ async def test_sensor_entity_id_has_quantity_prefix(
     entity_ids = [e.entity_id for e in entities]
     assert "sensor.temp_kitchen" in entity_ids
     assert "sensor.hum_kitchen" in entity_ids
+
+
+async def test_sensor_creates_valve_per_named_thermostat(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    coordinator.sensors = []
+    coordinator.thermostats = [
+        {"id": 0, "name": "Living", "room": 1},
+        {"id": 1, "name": ""},
+        {"id": 2, "name": "Kitchen", "room": 2},
+    ]
+    entities = sensor_create(coordinator)
+    valves = [e for e in entities if isinstance(e, OpenMoticsValveSensor)]
+    assert [e._thermostat_id for e in valves] == [0, 2]
+    entity_ids = [e.entity_id for e in valves]
+    assert "sensor.valve_living" in entity_ids
+    assert "sensor.valve_kitchen" in entity_ids
 
 
 async def test_cover_creates_all_named_shutters(
