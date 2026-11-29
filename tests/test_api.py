@@ -233,3 +233,5 @@ async def test_read_response_empty_body(
     assert call_args.args[0] == "PUT"
     assert call_args.args[1].endswith("/api/thermostat/control/0")
     assert call_args.kwargs["json"] == {"setpoint": 20.0}
+
+

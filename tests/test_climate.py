@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, time, timedelta
+from collections.abc import Iterator
+from datetime import UTC, datetime, time
 from unittest.mock import AsyncMock, MagicMock
-from zoneinfo import ZoneInfo
+
+from freezegun.api import FrozenDateTimeFactory
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from homeassistant.components.climate import (
     PRESET_AWAY,
     PRESET_NONE,
@@ -101,6 +104,8 @@ async def test_ws_event_updates_state(coordinator: OpenMoticsCoordinator) -> Non
 
 async def test_set_temperature_sends_expiration(
     coordinator: OpenMoticsCoordinator,
+    freezer: FrozenDateTimeFactory,
+    ha_utc: None,
 ) -> None:
     """set_temperature PUTs the setpoint with a +2h preset expiration."""
     _load_status(coordinator)
@@ -108,16 +113,15 @@ async def test_set_temperature_sends_expiration(
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
 
-    await _freeze_now(climate, datetime(2026, 1, 15, 12, 0, tzinfo=GW_TZ))
+    # 11:00 UTC + 2h default = 13:00 UTC = 14:00 gateway (Brussels)
+    freezer.move_to(datetime(2026, 1, 15, 11, 0, tzinfo=UTC))
     await climate.async_set_temperature(temperature=21.5)
 
     args = coordinator.client.set_thermostat_control.call_args
     thermostat_id, payload = args.args
     assert thermostat_id == 0
     assert payload["setpoint"] == 21.5
-    expires = datetime.fromisoformat(payload["preset_expiration"])
-    assert expires.tzinfo is None
-    assert expires == datetime(2026, 1, 15, 14, 0)
+    assert payload["preset_expiration"] == "2026-01-15T14:00:00"
 
 
 async def test_set_hvac_mode(coordinator: OpenMoticsCoordinator) -> None:
@@ -187,6 +191,30 @@ async def test_extra_state_attributes(coordinator: OpenMoticsCoordinator) -> Non
     assert attrs["away_temperature"] == 13.0
     assert attrs["lead_time"] == 30
     assert attrs["heating_schedule"]["mon"] == {"00:00": 14, "07:00": 19}
+
+
+async def test_override_expiration_attribute_is_utc(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    """The gateway wall-clock expiration is exposed as an aware UTC datetime."""
+    _load_status(coordinator)
+    climate = _make_climate(coordinator)
+    # A THERMOSTAT_CHANGE carrying a gateway wall-clock expiration.
+    event = {
+        "type": "THERMOSTAT_CHANGE",
+        "data": {
+            "id": 0,
+            "status": {
+                **SAMPLE_THERMOSTAT_EVENT["data"]["status"],
+                "preset_expiration": "2026-01-15T14:00:00",
+            },
+        },
+    }
+    coordinator.apply_event(event)
+
+    attrs = climate.extra_state_attributes
+    # 14:00 gateway (Brussels) = 13:00 UTC
+    assert attrs["override_expiration"] == datetime(2026, 1, 15, 13, 0, tzinfo=UTC)
 
 
 def test_time_conversion() -> None:
@@ -313,33 +341,12 @@ async def test_set_temperature_zero_expiration_is_permanent(
     )
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
-    coordinator.client.get_timezone = AsyncMock(return_value="Europe/Brussels")
 
     await climate.async_set_temperature(temperature=22.0)
 
     payload = coordinator.client.set_thermostat_control.call_args.args[1]
     assert payload == {"setpoint": 22.0}
     assert "preset_expiration" not in payload
-    coordinator.client.get_timezone.assert_not_called()
-
-
-async def test_set_temperature_timezone_fallback(
-    coordinator: OpenMoticsCoordinator,
-) -> None:
-    """When get_timezone raises, set_temperature still succeeds."""
-    _load_status(coordinator)
-    climate = _make_climate(coordinator)
-    coordinator.client = MagicMock()
-    coordinator.client.set_thermostat_control = AsyncMock()
-    coordinator.client.get_timezone = AsyncMock(side_effect=RuntimeError("timeout"))
-
-    before = datetime.now()
-    await climate.async_set_temperature(temperature=19.0)
-
-    payload = coordinator.client.set_thermostat_control.call_args.args[1]
-    assert payload["setpoint"] == 19.0
-    expires = datetime.fromisoformat(payload["preset_expiration"])
-    assert before + timedelta(hours=1.9) < expires < before + timedelta(hours=2.1)
 
 
 async def test_set_schedule_requires_setpoints_or_week() -> None:
@@ -386,20 +393,25 @@ def test_seconds_to_time_edges() -> None:
     assert seconds_to_time(43200) == "12:00"
 
 
-GW_TZ = ZoneInfo("Europe/Brussels")
+@pytest.fixture
+def ha_utc() -> Iterator[None]:
+    """Pin the HA timezone to UTC.
 
-
-async def _freeze_now(climate: OpenMoticsClimate, when: datetime) -> None:
-    """Freeze the gateway clock async_apply_override computes from.
-
-    The payload expiration is a naive gateway-wall-clock datetime, so
-    tests must not compare it against the machine's local now.
+    The test harness runs HA in US/Pacific to surface timezone
+    assumptions; the override tests below resolve wall-clock "until"
+    times in the HA timezone and assert exact gateway wall-clock
+    payloads, so they need a known HA timezone.
     """
-    climate._now_gw = AsyncMock(return_value=when)
+    previous = dt_util.DEFAULT_TIME_ZONE
+    dt_util.set_default_time_zone(UTC)
+    yield
+    dt_util.set_default_time_zone(previous)
 
 
 async def test_apply_override_hours(
     coordinator: OpenMoticsCoordinator,
+    freezer: FrozenDateTimeFactory,
+    ha_utc: None,
 ) -> None:
     """apply_override(hours=...) PUTs the setpoint with that expiration."""
     _load_status(coordinator)
@@ -407,35 +419,39 @@ async def test_apply_override_hours(
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
 
-    await _freeze_now(climate, datetime(2026, 1, 15, 12, 0, tzinfo=GW_TZ))
+    # 11:00 UTC + 30min = 11:30 UTC = 12:30 gateway (Brussels)
+    freezer.move_to(datetime(2026, 1, 15, 11, 0, tzinfo=UTC))
     await climate.async_apply_override(21.0, hours=0.5)
 
     thermostat_id, payload = coordinator.client.set_thermostat_control.call_args.args
     assert thermostat_id == 0
     assert payload["setpoint"] == 21.0
-    expires = datetime.fromisoformat(payload["preset_expiration"])
-    assert expires == datetime(2026, 1, 15, 12, 30)
+    assert payload["preset_expiration"] == "2026-01-15T12:30:00"
 
 
 async def test_apply_override_until_today(
     coordinator: OpenMoticsCoordinator,
+    freezer: FrozenDateTimeFactory,
+    ha_utc: None,
 ) -> None:
-    """until later today expires at that wall-clock time."""
+    """until later today (HA timezone) expires at that wall-clock time."""
     _load_status(coordinator)
     climate = _make_climate(coordinator)
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
 
-    await _freeze_now(climate, datetime(2026, 1, 15, 12, 0, tzinfo=GW_TZ))
+    # 23:45 UTC today = 00:45 gateway (Brussels) tomorrow
+    freezer.move_to(datetime(2026, 1, 15, 11, 0, tzinfo=UTC))
     await climate.async_apply_override(21.0, until=time(23, 45))
 
     payload = coordinator.client.set_thermostat_control.call_args.args[1]
-    expires = datetime.fromisoformat(payload["preset_expiration"])
-    assert expires == datetime(2026, 1, 15, 23, 45)
+    assert payload["preset_expiration"] == "2026-01-16T00:45:00"
 
 
 async def test_apply_override_until_tomorrow(
     coordinator: OpenMoticsCoordinator,
+    freezer: FrozenDateTimeFactory,
+    ha_utc: None,
 ) -> None:
     """until earlier today resolves to tomorrow (next occurrence)."""
     _load_status(coordinator)
@@ -443,12 +459,13 @@ async def test_apply_override_until_tomorrow(
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
 
-    await _freeze_now(climate, datetime(2026, 1, 15, 12, 0, tzinfo=GW_TZ))
+    # 00:05 UTC is already past 11:00: next occurrence is tomorrow,
+    # 00:05 UTC on the 16th = 01:05 gateway (Brussels)
+    freezer.move_to(datetime(2026, 1, 15, 11, 0, tzinfo=UTC))
     await climate.async_apply_override(21.0, until=time(0, 5))
 
     payload = coordinator.client.set_thermostat_control.call_args.args[1]
-    expires = datetime.fromisoformat(payload["preset_expiration"])
-    assert expires == datetime(2026, 1, 16, 0, 5)
+    assert payload["preset_expiration"] == "2026-01-16T01:05:00"
 
 
 async def test_apply_override_permanent(
@@ -459,10 +476,8 @@ async def test_apply_override_permanent(
     climate = _make_climate(coordinator)
     coordinator.client = MagicMock()
     coordinator.client.set_thermostat_control = AsyncMock()
-    coordinator.client.get_timezone = AsyncMock(return_value="Europe/Brussels")
 
     await climate.async_apply_override(21.0, permanent=True)
 
     payload = coordinator.client.set_thermostat_control.call_args.args[1]
     assert payload == {"setpoint": 21.0}
-    coordinator.client.get_timezone.assert_not_called()

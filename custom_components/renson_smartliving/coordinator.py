@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -11,7 +13,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import slugify
 
-from .api import OpenMoticsClient
+from .api import OpenMoticsClient, OpenMoticsError
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -147,7 +149,53 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._shutter_states: dict[int, dict[str, Any]] = {}
         self._thermostat_states: dict[int, dict[str, Any]] = {}
         self._sensor_values: dict[int, float] = {}
+        self._gw_tz: ZoneInfo | None = None
         self.connected: bool = False
+
+    async def handle_connect(self) -> None:
+        """Per connection-cycle setup, invoked by the sync loop after
+        login: fetch and track the gateway timezone (a fresh cycle
+        starts with an unverified one)."""
+        self.handle_timezone(await self.client.get_timezone())
+
+    def handle_timezone(self, tz_name: str) -> None:
+        """Track the gateway timezone. Needed to convert between the
+        gateway's wall-clock timestamps and UTC."""
+        self._gw_tz = ZoneInfo(tz_name)
+
+    def _gw_timezone(self) -> ZoneInfo:
+        """The tracked gateway timezone; raises when not yet fetched.
+
+        Converting with a wrong timezone would silently shift
+        timestamps, so a missing timezone is an error, not a fallback.
+        """
+        if self._gw_tz is None:
+            raise OpenMoticsError("Gateway timezone not available")
+        return self._gw_tz
+
+    def gw_wall_clock_to_utc(self, value: Any) -> datetime | None:
+        """Convert a gateway wall-clock timestamp to a timezone-aware
+        UTC datetime. Returns None when the value is missing or
+        unparseable."""
+        if value in (None, ""):
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(value))
+        except ValueError:
+            return None
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(UTC)
+        return parsed.replace(tzinfo=self._gw_timezone()).astimezone(UTC)
+
+    def utc_to_gw_wall_clock(self, value: datetime) -> str:
+        """Convert a timezone-aware datetime to a naive gateway
+        wall-clock ISO string, as expected in thermostat control
+        payloads."""
+        return (
+            value.astimezone(self._gw_timezone())
+            .replace(tzinfo=None)
+            .isoformat()
+        )
 
     def resolve_entity_naming(
         self,
@@ -227,6 +275,22 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.room_to_area[room["id"]] = area.id
         _LOGGER.info("Areas synced: %d rooms processed", len(rooms))
 
+    def _store_thermostat_status(
+        self, thermostat_id: int, status: dict[str, Any]
+    ) -> None:
+        """Normalize a thermostat status and store it.
+
+        preset_expiration_utc holds the gateway wall-clock
+        preset_expiration converted to an aware UTC datetime, so sync
+        entity attributes read a precomputed value. The raw
+        preset_expiration is kept as-is.
+        """
+        normalized = _normalize_thermostat_status(status)
+        normalized["preset_expiration_utc"] = self.gw_wall_clock_to_utc(
+            normalized.get("preset_expiration")
+        )
+        self._thermostat_states[thermostat_id] = normalized
+
     def handle_full_update(self, data: dict[str, Any]) -> None:
         """Process initial state and signal platforms to create entities."""
         self._update_initial_state(data)
@@ -259,9 +323,7 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for thermostat in self.thermostats:
             status = thermostat.get("status")
             if status is not None:
-                self._thermostat_states[thermostat["id"]] = (
-                    _normalize_thermostat_status(status)
-                )
+                self._store_thermostat_status(thermostat["id"], status)
 
     def apply_event(self, event: dict[str, Any]) -> None:
         """Apply a real-time change event to the state."""
@@ -301,9 +363,7 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             thermostat_id = event_data["id"]
             status = event_data.get("status")
             if status is not None:
-                self._thermostat_states[thermostat_id] = (
-                    _normalize_thermostat_status(status)
-                )
+                self._store_thermostat_status(thermostat_id, status)
                 self._signal_entity(event_type, thermostat_id)
 
     def _signal_entity(self, event_type: str, om_id: int) -> None:

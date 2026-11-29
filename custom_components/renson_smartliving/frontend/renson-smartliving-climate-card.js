@@ -96,13 +96,23 @@ class RensonClimateCard extends HTMLElement {
 
   _askOverride(temperature, prefill) {
     const hours = this._defaultHours();
-    // slots: eindtijden op schone halve uren (:00/:30), tot 24h vooruit
-    const base = new Date();
-    base.setSeconds(0, 0);
-    base.setMinutes(base.getMinutes() < 30 ? 30 : 60);
+    // slots: eindtijden op schone halve uren (:00/:30), tot 24h vooruit,
+    // afgerond in de HA-tijdzone
+    let baseMs;
+    const tz = this._tz();
+    if (tz) {
+      const off = this._tzOffsetMs(tz, new Date());
+      const haNow = Date.now() + off; // HA wall-clock gepakt als UTC-ms
+      baseMs = this._wallToInstant(tz, Math.ceil(haNow / 1800000) * 1800000);
+    } else {
+      const base = new Date();
+      base.setSeconds(0, 0);
+      base.setMinutes(base.getMinutes() < 30 ? 30 : 60);
+      baseMs = base.getTime();
+    }
     const slots = [];
     for (let k = 0; k < 48; k++) {
-      const t = new Date(base.getTime() + k * 1800000);
+      const t = new Date(baseMs + k * 1800000);
       if (t - Date.now() > 14400000 * 6) break;
       slots.push(t);
     }
@@ -155,9 +165,71 @@ class RensonClimateCard extends HTMLElement {
     return Number.isFinite(h) && h > 0 ? h : 2;
   }
 
+  // -- Timezone helpers ----------------------------------------------------
+  // All wall-clock display and entry uses the Home Assistant timezone
+  // (hass.config.time_zone): the backend resolves "until" times in it,
+  // and heating times are home times regardless of where the browser
+  // is. Override expirations arrive as timezone-aware timestamps, so
+  // new Date() parses them to the right instant anywhere.
+
+  _tz() {
+    return (this._hass && this._hass.config && this._hass.config.time_zone)
+      || null;
+  }
+
+  _tzOffsetMs(tz, date) {
+    // Offset (ms) that tz is ahead of UTC at the given instant.
+    const dtf = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+    const p = {};
+    dtf.formatToParts(date).forEach((x) => { p[x.type] = x.value; });
+    const asUTC = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+    return asUTC - date.getTime();
+  }
+
+  _wallToInstant(tz, wallMs) {
+    // Instant at which tz shows the wall-clock time packed into wallMs
+    // (wall-clock fields expressed as if UTC). Two passes to land on
+    // the right side of a DST transition.
+    let instant = wallMs - this._tzOffsetMs(tz, new Date(wallMs));
+    instant = wallMs - this._tzOffsetMs(tz, new Date(instant));
+    return instant;
+  }
+
   _fmtClock(d) {
+    const tz = this._tz();
+    if (tz) {
+      return new Intl.DateTimeFormat("en-GB", {
+        timeZone: tz, hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+      }).format(d);
+    }
     return String(d.getHours()).padStart(2, "0") + ":" +
       String(d.getMinutes()).padStart(2, "0");
+  }
+
+  _parseExpiration(exp) {
+    // exp is a timezone-aware timestamp (or absent): the instant it
+    // denotes, or null.
+    const d = new Date(exp);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  _todayAt(hhmm) {
+    const [h, m] = String(hhmm).split(":").map(Number);
+    const tz = this._tz();
+    if (!tz) {
+      const now = new Date();
+      now.setHours(h || 0, m || 0, 0, 0);
+      return now;
+    }
+    const off = this._tzOffsetMs(tz, new Date());
+    const ha = new Date(Date.now() + off);
+    const wall = Date.UTC(ha.getUTCFullYear(), ha.getUTCMonth(), ha.getUTCDate(),
+      h || 0, m || 0, 0);
+    return new Date(this._wallToInstant(tz, wall));
   }
 
   _renderDialog() {
@@ -179,8 +251,9 @@ class RensonClimateCard extends HTMLElement {
     const durticks = [];
     slots.forEach((st, i) => {
       const left = (i / (N - 1)) * 100;
-      if (st.getMinutes() === 0) {
-        timeticks.push(`<span class="timetick" style="left:${left}%">${st.getHours()}${t(lang, "hour_unit")}</span>`);
+      const clock = this._fmtClock(st);
+      if (clock.endsWith("00")) {
+        timeticks.push(`<span class="timetick" style="left:${left}%">${clock.slice(0, 2)}${t(lang, "hour_unit")}</span>`);
       }
     });
     for (let k = 1; k <= 24; k++) {
@@ -266,13 +339,6 @@ class RensonClimateCard extends HTMLElement {
     });
     syncLabel();
     overlay.querySelector(".apply").addEventListener("click", () => this._closeDialog(true));
-  }
-
-  _todayAt(hhmm) {
-    const [h, m] = String(hhmm).split(":").map(Number);
-    const now = new Date();
-    now.setHours(h || 0, m || 0, 0, 0);
-    return now;
   }
 
   async _ensureTile() {
@@ -435,10 +501,10 @@ class RensonClimateCard extends HTMLElement {
     const exp = entity && entity.attributes
       ? entity.attributes.override_expiration : null;
     if (active === "none" && exp) {
-      const d = new Date(exp);
-      const when = isNaN(d.getTime())
-        ? String(exp)
-        : this._fmtClock(d);
+      const d = this._parseExpiration(exp);
+      const when = d
+        ? this._fmtClock(d)
+        : String(exp);
       pill.textContent = t(this._lang, "gw_manual_until", { time: when });
       pill.style.display = "";
       if (!pill._wired) {
@@ -450,8 +516,8 @@ class RensonClimateCard extends HTMLElement {
           if (!e || !e.attributes) return;
           const temp = Number(e.attributes.temperature);
           const exp2 = e.attributes.override_expiration;
-          const d2 = exp2 ? new Date(exp2) : null;
-          const prefill = d2 && !isNaN(d2.getTime())
+          const d2 = exp2 ? this._parseExpiration(exp2) : null;
+          const prefill = d2
             ? { until: this._fmtClock(d2) } : {};
           if (Number.isFinite(temp)) this._askOverride(temp, prefill);
         });

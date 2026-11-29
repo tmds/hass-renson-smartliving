@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
 
 from homeassistant.components.climate import (
     PRESET_AWAY,
@@ -16,6 +15,7 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 if TYPE_CHECKING:
     from . import OpenMoticsConfigEntry
@@ -197,7 +197,9 @@ class OpenMoticsClimate(OpenMoticsEntity, ClimateEntity):
             "preset_expiration_hours": self.coordinator.entry.options.get(
                 CONF_PRESET_EXPIRATION_HOURS, DEFAULT_PRESET_EXPIRATION_HOURS
             ),
-            "override_expiration": (self._status() or {}).get("preset_expiration"),
+            "override_expiration": (self._status() or {}).get(
+                "preset_expiration_utc"
+            ),
         }
 
     def _status(self) -> dict[str, Any] | None:
@@ -271,15 +273,16 @@ class OpenMoticsClimate(OpenMoticsEntity, ClimateEntity):
 
         permanent=True writes the setpoint without preset_expiration
         (the gateway keeps the OVERRIDE preset indefinitely). until is
-        a wall-clock time in the gateway timezone; hours counts from
-        now. Without hours/until/permanent the configured default
-        expiration applies.
+        a wall-clock time in the Home Assistant timezone; hours counts
+        from now. Without hours/until/permanent the configured default
+        expiration applies. The expiration is converted to gateway
+        wall-clock at the API boundary.
         """
         payload: dict[str, Any] = {"setpoint": float(target)}
         expires: datetime | None = None
         if not permanent:
             if until is not None:
-                expires = await self._next_occurrence(until)
+                expires = self._next_occurrence(until)
             else:
                 if hours is None:
                     hours = self.coordinator.entry.options.get(
@@ -287,24 +290,18 @@ class OpenMoticsClimate(OpenMoticsEntity, ClimateEntity):
                         DEFAULT_PRESET_EXPIRATION_HOURS,
                     )
                 if hours:
-                    expires = await self._now_gw() + timedelta(hours=float(hours))
+                    expires = dt_util.now() + timedelta(hours=float(hours))
             if expires is not None:
-                payload["preset_expiration"] = expires.replace(tzinfo=None).isoformat()
+                payload["preset_expiration"] = (
+                    self.coordinator.utc_to_gw_wall_clock(expires)
+                )
         await self.coordinator.client.set_thermostat_control(
             self._thermostat_id, payload
         )
 
-    async def _now_gw(self) -> datetime:
-        try:
-            tz_name = await self.coordinator.client.get_timezone()
-            gw_tz = ZoneInfo(tz_name)
-        except Exception:
-            gw_tz = None
-        return datetime.now(gw_tz)
-
-    async def _next_occurrence(self, when: time) -> datetime:
-        """Resolve a wall-clock time to its next occurrence (gateway tz)."""
-        now = await self._now_gw()
+    def _next_occurrence(self, when: time) -> datetime:
+        """Resolve a wall-clock time to its next occurrence (HA timezone)."""
+        now = dt_util.now()
         candidate = now.replace(hour=when.hour, minute=when.minute,
                                 second=0, microsecond=0)
         if candidate <= now:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiohttp
@@ -58,12 +58,14 @@ class SyncLoop:
         on_config: Callable[[dict[str, Any]], None],
         on_full_update: Callable[[dict[str, Any]], None],
         on_event: Callable[[dict[str, Any]], None],
+        on_connect: Callable[[], Awaitable[None]],
         on_availability_change: Callable[[bool], None] | None = None,
     ) -> None:
         self._client = client
         self._on_config = on_config
         self._on_full_update = on_full_update
         self._on_event = on_event
+        self._on_connect = on_connect
         self._on_availability_change = on_availability_change
         self._backoff: float = INITIAL_BACKOFF
         self._sync_active: bool = False
@@ -148,6 +150,9 @@ class SyncLoop:
             self._backoff = min(self._backoff * BACKOFF_FACTOR, MAX_BACKOFF)
             raise
         self._backoff = INITIAL_BACKOFF
+        # Per connection-cycle coordinator setup (e.g. fetching the
+        # gateway timezone: a fresh cycle starts with an unverified one).
+        await self._on_connect()
         ws = await self._client.connect_events()
         _LOGGER.info("Connected to %s, syncing state", self._client.host)
 

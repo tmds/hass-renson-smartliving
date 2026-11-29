@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.renson_smartliving.api import OpenMoticsError
 from custom_components.renson_smartliving.coordinator import (
     GatewayInfo,
     OpenMoticsCoordinator,
@@ -103,3 +110,51 @@ def test_gateway_info_v3_master_serial() -> None:
     info = GatewayInfo.from_config(PLATFORM_DETAILS, VERSION)
     assert info.master_serial == "SN123456"
     assert info.model == "BRAIN+"
+
+
+async def test_handle_connect_fetches_and_tracks_timezone(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    """The per-connection-cycle setup fetches the gateway timezone."""
+    coordinator.client.get_timezone = AsyncMock(return_value="Europe/Brussels")
+
+    await coordinator.handle_connect()
+
+    assert coordinator._gw_tz == ZoneInfo("Europe/Brussels")
+
+
+def test_gw_wall_clock_to_utc(coordinator: OpenMoticsCoordinator) -> None:
+    """Naive gateway wall-clock timestamps convert to aware UTC datetimes."""
+    # 14:00 Brussels = 13:00 UTC
+    assert coordinator.gw_wall_clock_to_utc("2026-01-15T14:00:00") == datetime(
+        2026, 1, 15, 13, 0, tzinfo=UTC
+    )
+    # Already-aware values pass through as the same instant.
+    assert coordinator.gw_wall_clock_to_utc(
+        "2026-01-15T13:00:00+00:00"
+    ) == datetime(2026, 1, 15, 13, 0, tzinfo=UTC)
+    # Missing and unparseable values convert to None.
+    assert coordinator.gw_wall_clock_to_utc(None) is None
+    assert coordinator.gw_wall_clock_to_utc("") is None
+    assert coordinator.gw_wall_clock_to_utc("not a timestamp") is None
+
+
+def test_utc_to_gw_wall_clock(coordinator: OpenMoticsCoordinator) -> None:
+    """Aware datetimes convert to naive gateway wall-clock strings."""
+    # 13:00 UTC = 14:00 Brussels; aware non-UTC converts through the instant.
+    assert coordinator.utc_to_gw_wall_clock(
+        datetime(2026, 1, 15, 14, 0, tzinfo=ZoneInfo("Europe/Brussels"))
+    ) == "2026-01-15T14:00:00"
+
+
+def test_conversion_without_timezone_raises(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    """Converting without a tracked timezone raises instead of silently
+    converting with a wrong timezone."""
+    coordinator._gw_tz = None
+
+    with pytest.raises(OpenMoticsError):
+        coordinator.gw_wall_clock_to_utc("2026-01-15T14:00:00")
+    with pytest.raises(OpenMoticsError):
+        coordinator.utc_to_gw_wall_clock(datetime(2026, 1, 15, 13, 0, tzinfo=UTC))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
@@ -51,7 +51,7 @@ async def test_connected_after_successful_sync() -> None:
 
     states: list[bool] = []
     loop = SyncLoop(
-        client, MagicMock(), MagicMock(), MagicMock(),
+        client, MagicMock(), MagicMock(), MagicMock(), AsyncMock(),
         on_availability_change=lambda c: states.append(c),
     )
     loop.start()
@@ -80,7 +80,7 @@ async def test_connected_survives_single_failure() -> None:
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("custom_components.renson_smartliving.sync.INITIAL_BACKOFF", 0.05)
         loop = SyncLoop(
-            client, MagicMock(), MagicMock(), MagicMock(),
+            client, MagicMock(), MagicMock(), MagicMock(), AsyncMock(),
             on_availability_change=lambda c: states.append(c),
         )
         loop.start()
@@ -113,7 +113,7 @@ async def test_disconnected_on_login_failure() -> None:
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("custom_components.renson_smartliving.sync.INITIAL_BACKOFF", 0.05)
         loop = SyncLoop(
-            client, MagicMock(), MagicMock(), MagicMock(),
+            client, MagicMock(), MagicMock(), MagicMock(), AsyncMock(),
             on_availability_change=lambda c: states.append(c),
         )
         loop.start()
@@ -153,7 +153,7 @@ async def test_reconnect_after_disconnect() -> None:
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("custom_components.renson_smartliving.sync.INITIAL_BACKOFF", 0.05)
         loop = SyncLoop(
-            client, MagicMock(), MagicMock(), MagicMock(),
+            client, MagicMock(), MagicMock(), MagicMock(), AsyncMock(),
             on_availability_change=lambda c: states.append(c),
         )
         loop.start()
@@ -195,7 +195,7 @@ async def test_backoff_resets_after_successful_login() -> None:
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("custom_components.renson_smartliving.sync.INITIAL_BACKOFF", 0.1)
-        loop = SyncLoop(client, MagicMock(), MagicMock(), MagicMock())
+        loop = SyncLoop(client, MagicMock(), MagicMock(), MagicMock(), AsyncMock())
         loop.start()
         await asyncio.sleep(2.0)
         await loop.stop()
@@ -232,7 +232,7 @@ async def test_ws_closed_during_config_raises() -> None:
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("custom_components.renson_smartliving.sync.INITIAL_BACKOFF", 0.05)
-        loop = SyncLoop(client, on_config, MagicMock(), MagicMock())
+        loop = SyncLoop(client, on_config, MagicMock(), MagicMock(), AsyncMock())
         loop.start()
         await asyncio.sleep(0.3)
         await loop.stop()
@@ -246,7 +246,7 @@ async def test_no_availability_change_without_callback() -> None:
     client = _make_client()
     client.connect_events.return_value = ws
 
-    loop = SyncLoop(client, MagicMock(), MagicMock(), MagicMock())
+    loop = SyncLoop(client, MagicMock(), MagicMock(), MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()

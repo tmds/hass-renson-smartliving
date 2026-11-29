@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -55,6 +56,8 @@ def coordinator(
     client = AsyncMock(spec=OpenMoticsClient)
     coord = OpenMoticsCoordinator(hass, client, mock_config_entry)
     coord.gateway_info = GatewayInfo(device_id="aabbccddeeff")
+    # Real timezone conversions with the gateway tz tracked (Brussels).
+    coord.handle_timezone("Europe/Brussels")
     return coord
 
 

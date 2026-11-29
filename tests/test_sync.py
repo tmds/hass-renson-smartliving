@@ -106,7 +106,7 @@ async def test_rest_config_fallback_on_missing_sync_api() -> None:
 
     on_config = MagicMock()
     on_full_update = MagicMock()
-    loop = SyncLoop(client, on_config, on_full_update, MagicMock())
+    loop = SyncLoop(client, on_config, on_full_update, MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -130,7 +130,7 @@ async def test_collect_config_complete() -> None:
     on_full_update = MagicMock()
     on_event = MagicMock()
 
-    loop = SyncLoop(client, on_config, on_full_update, on_event)
+    loop = SyncLoop(client, on_config, on_full_update, on_event, AsyncMock())
     loop.start()
     # Give the sync loop time to complete the config + full_update phases
     await asyncio.sleep(0.1)
@@ -155,7 +155,7 @@ async def test_inputs_fetched_via_rest() -> None:
     client.get_input_configurations.return_value = rest_inputs
 
     on_config = MagicMock()
-    loop = SyncLoop(client, on_config, MagicMock(), MagicMock())
+    loop = SyncLoop(client, on_config, MagicMock(), MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -181,7 +181,7 @@ async def test_collect_config_buffers_change_events() -> None:
     on_full_update = MagicMock()
     on_event = MagicMock()
 
-    loop = SyncLoop(client, on_config, on_full_update, on_event)
+    loop = SyncLoop(client, on_config, on_full_update, on_event, AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -204,7 +204,7 @@ async def test_collect_config_timeout() -> None:
     on_full_update = MagicMock()
     on_event = MagicMock()
 
-    loop = SyncLoop(client, on_config, on_full_update, on_event)
+    loop = SyncLoop(client, on_config, on_full_update, on_event, AsyncMock())
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
@@ -233,7 +233,7 @@ async def test_full_sync_sequence() -> None:
     def track_full_update(*args):
         call_order.append("full_update")
 
-    loop = SyncLoop(client, track_config, track_full_update, MagicMock())
+    loop = SyncLoop(client, track_config, track_full_update, MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -270,7 +270,7 @@ async def test_v2_sync_without_ws_version() -> None:
     on_config = MagicMock()
     on_full_update = MagicMock()
 
-    loop = SyncLoop(client, on_config, on_full_update, MagicMock())
+    loop = SyncLoop(client, on_config, on_full_update, MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -290,7 +290,7 @@ async def test_v3_sync_with_ws_version() -> None:
 
     on_config = MagicMock()
 
-    loop = SyncLoop(client, on_config, MagicMock(), MagicMock())
+    loop = SyncLoop(client, on_config, MagicMock(), MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -298,3 +298,18 @@ async def test_v3_sync_with_ws_version() -> None:
     config = on_config.call_args[0][0]
     assert config["VERSION"]["gateway"] == "1.2.3"
     client.get_version.assert_not_called()
+
+
+async def test_sync_calls_on_connect_after_login() -> None:
+    """The per-cycle coordinator setup callback runs after login."""
+    ws = FakeWS(_make_config_messages())
+    client = _make_client()
+    client.connect_events.return_value = ws
+    on_connect = AsyncMock()
+
+    loop = SyncLoop(client, MagicMock(), MagicMock(), MagicMock(), on_connect)
+    loop.start()
+    await asyncio.sleep(0.1)
+    await loop.stop()
+
+    on_connect.assert_awaited_once()

@@ -303,6 +303,7 @@ async def async_setup_entry(
         on_full_update=coordinator.handle_full_update,
         on_event=coordinator.apply_event,
         on_availability_change=_on_availability_change,
+        on_connect=coordinator.handle_connect,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

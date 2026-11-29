@@ -94,7 +94,7 @@ set_thermostat_override:
           step: 0.5
     until:
       name: Until
-      description: Override expires at this wall-clock time (gateway timezone).
+      description: Override expires at this wall-clock time (Home Assistant timezone).
       required: false
       selector:
         time:
