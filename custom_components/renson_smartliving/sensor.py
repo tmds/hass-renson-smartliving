@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import TYPE_CHECKING, Any
 
+import aiohttp
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -19,8 +22,17 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 if TYPE_CHECKING:
     from . import OpenMoticsConfigEntry
+from .api import OpenMoticsError
 from .coordinator import EntityNaming, OpenMoticsCoordinator, signal_config_loaded
+from .energy_power import (
+    ENERGY_REQUEST_TIMEOUT,
+    EnergyPowerCoordinator,
+    create_energy_power_entities,
+    energy_power_unique_id_prefix,
+)
 from .entity import OpenMoticsEntity, remove_stale_entities
+
+_LOGGER = logging.getLogger(__name__)
 
 SENSOR_SHORT_NAMES: dict[str, str] = {
     "temperature": "temp",
@@ -60,12 +72,51 @@ async def async_setup_entry(
 ) -> None:
     """Set up OpenMotics sensors."""
     coordinator = entry.runtime_data.coordinator
+    energy_discovery: asyncio.Task[None] | None = None
+    energy_discovered = False
+
+    async def _async_discover_energy() -> None:
+        nonlocal energy_discovered
+        try:
+            async with asyncio.timeout(ENERGY_REQUEST_TIMEOUT):
+                modules = await coordinator.client.get_power_modules()
+        except OpenMoticsError as exc:
+            if exc.status == 404:
+                energy_discovered = True
+            _LOGGER.debug("Cannot read energy module configuration: %s", exc)
+            return
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            _LOGGER.debug("Cannot read energy module configuration: %s", exc)
+            return
+
+        power = EnergyPowerCoordinator(hass, coordinator, entry)
+        entities = create_energy_power_entities(coordinator, power, modules)
+        if entities:
+            await power.async_refresh()
+            async_add_entities(entities)
+        remove_stale_entities(
+            hass, entry, "sensor", [*create_entities(coordinator), *entities]
+        )
+        energy_discovered = True
 
     @callback
     def _on_config_loaded() -> None:
+        nonlocal energy_discovery
         entities = create_entities(coordinator)
-        remove_stale_entities(hass, entry, "sensor", entities)
+        remove_stale_entities(
+            hass,
+            entry,
+            "sensor",
+            entities,
+            preserve_unique_id_prefix=energy_power_unique_id_prefix(coordinator),
+        )
         async_add_entities(entities)
+        if not energy_discovered and (
+            energy_discovery is None or energy_discovery.done()
+        ):
+            energy_discovery = entry.async_create_background_task(
+                hass, _async_discover_energy(), "Discover OpenMotics energy modules"
+            )
 
     entry.async_on_unload(
         async_dispatcher_connect(

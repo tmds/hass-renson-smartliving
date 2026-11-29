@@ -309,6 +309,16 @@ class OpenMoticsClient:
         data = await self.get("/get_group_action_configurations")
         return cast(list[dict[str, Any]], data.get("config", []))
 
+    async def get_power_modules(self) -> list[dict[str, Any]]:
+        data = await self.get("/get_power_modules")
+        modules = data.get("modules")
+        if not isinstance(modules, list):
+            raise OpenMoticsError("Invalid energy module configuration")
+        return modules
+
+    async def get_realtime_power(self) -> dict[str, Any]:
+        return await self.get("/get_realtime_power")
+
     # -- Commands --
 
     async def set_output(

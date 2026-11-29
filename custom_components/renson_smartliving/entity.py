@@ -22,6 +22,8 @@ def remove_stale_entities(
     entry: ConfigEntry,
     domain: str,
     current_entities: Sequence[OpenMoticsEntity],
+    *,
+    preserve_unique_id_prefix: str | None = None,
 ) -> None:
     """Remove entities that no longer exist on the gateway."""
     ent_reg = er.async_get(hass)
@@ -31,6 +33,10 @@ def remove_stale_entities(
         if (
             reg_entry.domain == domain
             and reg_entry.unique_id not in current_unique_ids
+            and (
+                preserve_unique_id_prefix is None
+                or not reg_entry.unique_id.startswith(preserve_unique_id_prefix)
+            )
         ):
             _LOGGER.info(
                 "Removing stale entity %s (unique_id=%s)",

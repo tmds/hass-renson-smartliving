@@ -13,11 +13,15 @@ The OpenMotics "entities" are mapped as follows to Home Assistant entities:
 | Output (type Light) | Light |
 | Output (type ShutterRelay) | Cover |
 | Output (dimmer module, not Light) | Fan |
-| Output (relay module, not Light/ShutterRelay) | Switch |
+| Output (relay module, not Light/ShutterRelay, or virtual dimmer configured as an outlet) | Switch |
 | Sensor (temperature, humidity, co2, power) | Sensor |
 | Input | Event (press/release) |
 | Group Action | Scene |
 | Thermostat | Climate |
+
+Named inputs on a dedicated energy module are also exposed as separate power
+sensors (W). These readings are polled every 30 seconds. They are distinct from
+any power sensors already reported by the gateway's sensor API.
 
 The entity ids are formatted: `{hass_platform}.{room}_{name}`, for example, `light.living_eettafel`. When the room name and entity name match, the room name is omitted. Sensor names are prefixed with the type of sensor, for example: `sensor.temp_bureau`. Group action scenes are prefixed with `ga_`, for example: `scene.ga_all_off`.
 

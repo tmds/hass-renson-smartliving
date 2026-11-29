@@ -81,6 +81,20 @@ async def test_switch_creates_relay_non_light(
     assert entities[0]._output_id == 2
 
 
+async def test_virtual_dimmer_outlet_is_a_switch(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    coordinator.outputs = [
+        {"id": 5, "name": "Status", "type": 0, "module_type": "d"},
+        {"id": 6, "name": "Other", "type": 1, "module_type": "d"},
+    ]
+
+    assert [entity.entity_id for entity in switch_create(coordinator)] == [
+        "switch.status"
+    ]
+    assert not fan_create(coordinator)
+
+
 async def test_fan_creates_dimmer_non_light(
     coordinator: OpenMoticsCoordinator,
 ) -> None:

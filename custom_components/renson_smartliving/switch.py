@@ -9,7 +9,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 if TYPE_CHECKING:
     from . import OpenMoticsConfigEntry
-from .const import OUTPUT_TYPE_LIGHT, OUTPUT_TYPE_SHUTTER_RELAY
+from .const import OUTPUT_TYPE_LIGHT, OUTPUT_TYPE_OUTLET, OUTPUT_TYPE_SHUTTER_RELAY
 from .coordinator import EntityNaming, OpenMoticsCoordinator, signal_config_loaded
 from .entity import OpenMoticsEntity, remove_stale_entities
 
@@ -45,8 +45,10 @@ def create_entities(
         # type 255 = light, 127 = shutter relay — handled by their own platforms.
         if output_type in (OUTPUT_TYPE_SHUTTER_RELAY, OUTPUT_TYPE_LIGHT):
             continue
-        # module_type "O" = relay; "D" = dimmer — handled by fan platform.
-        if output.get("module_type") != "O":
+        # Physical dimmers ("D") go to fans; virtual dimmer outlets use "d".
+        module_type = output.get("module_type")
+        virtual_dimmer_outlet = module_type == "d" and output_type == OUTPUT_TYPE_OUTLET
+        if module_type != "O" and not virtual_dimmer_outlet:
             continue
         if not output.get("name"):
             continue
