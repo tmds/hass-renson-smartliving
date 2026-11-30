@@ -39,3 +39,6 @@ DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 OUTPUT_TYPE_LIGHT = 255
 OUTPUT_TYPE_SHUTTER_RELAY = 127
+
+MODULE_TYPE_RELAY = ("O", "o")
+MODULE_TYPE_DIMMER = ("D", "d")

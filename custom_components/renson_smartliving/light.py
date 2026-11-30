@@ -10,7 +10,7 @@ from homeassistant.util.color import brightness_to_value, value_to_brightness
 
 if TYPE_CHECKING:
     from . import OpenMoticsConfigEntry
-from .const import OUTPUT_TYPE_LIGHT
+from .const import MODULE_TYPE_DIMMER, OUTPUT_TYPE_LIGHT
 from .coordinator import EntityNaming, OpenMoticsCoordinator, signal_config_loaded
 from .entity import OpenMoticsEntity, remove_stale_entities
 
@@ -57,7 +57,7 @@ def create_entities(
                 coordinator=coordinator,
                 naming=naming,
                 output_id=output["id"],
-                supports_brightness=output.get("module_type") == "D",
+                supports_brightness=(output.get("module_type") in MODULE_TYPE_DIMMER),
                 room_id=output.get("room"),
             )
         )
