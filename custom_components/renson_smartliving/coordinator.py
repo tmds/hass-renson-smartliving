@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -235,6 +236,9 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._shutter_states[int(shutter_id_str)] = {
                 "state": info.get("state", ""),
                 "position": info.get("actual_position"),
+                # Monotonic timestamp of when this state was recorded, used
+                # to estimate the position while the shutter is moving.
+                "updated_at": time.monotonic(),
             }
 
     def apply_event(self, event: dict[str, Any]) -> None:
@@ -256,6 +260,9 @@ class OpenMoticsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._shutter_states[shutter_id] = {
                 "state": status.get("state", ""),
                 "position": status.get("position"),
+                # Monotonic timestamp of when this state was recorded, used
+                # to estimate the position while the shutter is moving.
+                "updated_at": time.monotonic(),
             }
             self._signal_entity(event_type, shutter_id)
         elif event_type == "SENSOR_CHANGE":

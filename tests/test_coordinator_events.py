@@ -42,7 +42,9 @@ async def test_apply_shutter_change(
     coordinator.apply_event(event)
 
     state = coordinator.get_shutter_state(2)
-    assert state == {"state": "GOING_UP", "position": 30}
+    assert state["state"] == "GOING_UP"
+    assert state["position"] == 30
+    assert isinstance(state["updated_at"], float)
     mock_dispatcher.assert_called_once_with(
         coordinator.hass, signal_entity_event("SHUTTER_CHANGE", 2, coordinator.entry.entry_id)
     )
@@ -130,8 +132,13 @@ async def test_update_initial_state(coordinator: OpenMoticsCoordinator) -> None:
 
     assert coordinator.get_output_state(0) == {"on": True, "dimmer": 75}
     assert coordinator.get_output_state(1) == {"on": False, "dimmer": 0}
-    assert coordinator.get_shutter_state(0) == {"state": "UP", "position": 0}
-    assert coordinator.get_shutter_state(3) == {"state": "DOWN", "position": 99}
+    state0 = coordinator.get_shutter_state(0)
+    assert state0["state"] == "UP"
+    assert state0["position"] == 0
+    assert isinstance(state0["updated_at"], float)
+    state3 = coordinator.get_shutter_state(3)
+    assert state3["state"] == "DOWN"
+    assert state3["position"] == 99
 
 
 async def test_event_entity_press(coordinator: OpenMoticsCoordinator) -> None:
