@@ -19,6 +19,9 @@ from custom_components.renson_smartliving.scene import (
     create_entities as scene_create,
 )
 from custom_components.renson_smartliving.sensor import (
+    OpenMoticsValveSensor,
+)
+from custom_components.renson_smartliving.sensor import (
     create_entities as sensor_create,
 )
 from custom_components.renson_smartliving.switch import (
@@ -64,6 +67,22 @@ async def test_light_dimmer_vs_onoff(
     assert relay_entity.color_mode == ColorMode.ONOFF
 
 
+async def test_light_virtual_dimmer_has_brightness(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    """Virtual dimmers (module_type "d") support brightness like physical ones."""
+    coordinator.outputs = [
+        {"id": 0, "name": "Dali Lamp", "type": 255, "module_type": "d"},
+        {"id": 1, "name": "Virtual Relay", "type": 255, "module_type": "o"},
+    ]
+    entities = light_create(coordinator)
+    assert len(entities) == 2
+    dimmer_entity = next(e for e in entities if e._output_id == 0)
+    relay_entity = next(e for e in entities if e._output_id == 1)
+    assert dimmer_entity.color_mode == ColorMode.BRIGHTNESS
+    assert relay_entity.color_mode == ColorMode.ONOFF
+
+
 async def test_switch_creates_relay_non_light(
     coordinator: OpenMoticsCoordinator,
 ) -> None:
@@ -78,6 +97,19 @@ async def test_switch_creates_relay_non_light(
     assert entities[0]._output_id == 2
 
 
+async def test_switch_creates_virtual_relay(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    """Virtual outputs (module_type "o") become switches like physical ones."""
+    coordinator.outputs = [
+        {"id": 0, "name": "Virtual Plug", "type": 0, "module_type": "o"},
+        {"id": 1, "name": "Virtual Dimmer", "type": 0, "module_type": "d"},
+    ]
+    entities = switch_create(coordinator)
+    assert len(entities) == 1
+    assert entities[0]._output_id == 0
+
+
 async def test_fan_creates_dimmer_non_light(
     coordinator: OpenMoticsCoordinator,
 ) -> None:
@@ -90,6 +122,19 @@ async def test_fan_creates_dimmer_non_light(
     entities = fan_create(coordinator)
     assert len(entities) == 1
     assert entities[0]._output_id == 2
+
+
+async def test_fan_creates_virtual_dimmer(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    """Virtual dimmers (module_type "d") become fans like physical ones."""
+    coordinator.outputs = [
+        {"id": 0, "name": "Vent", "type": 0, "module_type": "d"},
+        {"id": 1, "name": "Virtual Relay", "type": 0, "module_type": "o"},
+    ]
+    entities = fan_create(coordinator)
+    assert len(entities) == 1
+    assert entities[0]._output_id == 0
 
 
 async def test_sensor_filters_by_name_and_quantity(
@@ -140,6 +185,23 @@ async def test_sensor_entity_id_has_quantity_prefix(
     entity_ids = [e.entity_id for e in entities]
     assert "sensor.temp_kitchen" in entity_ids
     assert "sensor.hum_kitchen" in entity_ids
+
+
+async def test_sensor_creates_valve_per_named_thermostat(
+    coordinator: OpenMoticsCoordinator,
+) -> None:
+    coordinator.sensors = []
+    coordinator.thermostats = [
+        {"id": 0, "name": "Living", "room": 1},
+        {"id": 1, "name": ""},
+        {"id": 2, "name": "Kitchen", "room": 2},
+    ]
+    entities = sensor_create(coordinator)
+    valves = [e for e in entities if isinstance(e, OpenMoticsValveSensor)]
+    assert [e._thermostat_id for e in valves] == [0, 2]
+    entity_ids = [e.entity_id for e in valves]
+    assert "sensor.valve_living" in entity_ids
+    assert "sensor.valve_kitchen" in entity_ids
 
 
 async def test_cover_creates_all_named_shutters(

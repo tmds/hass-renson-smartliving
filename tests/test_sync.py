@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import json
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
@@ -68,13 +67,57 @@ def _make_client() -> AsyncMock:
     client.trigger_sync = AsyncMock()
     client.get_output_status = AsyncMock(return_value=SAMPLE_OUTPUT_STATUS)
     client.get_shutter_status = AsyncMock(return_value=SAMPLE_SHUTTER_STATUS)
+    client.get_thermostat_control = AsyncMock(return_value=[])
     client.get_input_configurations = AsyncMock(
         return_value=SAMPLE_CONFIG["INPUT_CONTROL"]
     )
+    client.get_output_configurations = AsyncMock(
+        return_value=SAMPLE_CONFIG["OUTPUT_CONTROL"]
+    )
+    client.get_shutter_configurations = AsyncMock(
+        return_value=SAMPLE_CONFIG["SHUTTER_CONTROL"]
+    )
+    client.get_sensor_configurations = AsyncMock(
+        return_value=SAMPLE_CONFIG["SENSOR_CONTROL"]
+    )
+    client.get_room_configurations = AsyncMock(
+        return_value=SAMPLE_CONFIG["ROOM_CONTROL"]
+    )
+    client.get_group_action_configurations = AsyncMock(
+        return_value=SAMPLE_CONFIG["GROUP_ACTION_CONTROL"]
+    )
+    client.get_platform_details = AsyncMock(return_value=PLATFORM_DETAILS)
     client.get_version = AsyncMock(return_value=VERSION_REST)
     client.close = AsyncMock()
     client.reset_session = MagicMock()
     return client
+
+
+async def test_rest_config_fallback_on_missing_sync_api() -> None:
+    """Firmware without the sync control API collects config via REST."""
+    from custom_components.renson_smartliving.api import OpenMoticsError
+
+    ws = FakeWS([])
+    client = _make_client()
+    client.connect_events.return_value = ws
+    client.trigger_sync = AsyncMock(
+        side_effect=OpenMoticsError("HTTP 404", status=404)
+    )
+
+    on_config = MagicMock()
+    on_full_update = MagicMock()
+    loop = SyncLoop(client, on_config, on_full_update, MagicMock(), AsyncMock())
+    loop.start()
+    await asyncio.sleep(0.1)
+    await loop.stop()
+
+    on_config.assert_called_once()
+    config = on_config.call_args[0][0]
+    assert config["OUTPUT_CONTROL"] == SAMPLE_CONFIG["OUTPUT_CONTROL"]
+    assert config["ROOM_CONTROL"] == SAMPLE_CONFIG["ROOM_CONTROL"]
+    assert config["VERSION"] == {"gateway": "3.11.1", "master": "3.143.131"}
+    client.get_thermostat_control.assert_called_once()
+    on_full_update.assert_called_once()
 
 
 async def test_collect_config_complete() -> None:
@@ -87,7 +130,7 @@ async def test_collect_config_complete() -> None:
     on_full_update = MagicMock()
     on_event = MagicMock()
 
-    loop = SyncLoop(client, on_config, on_full_update, on_event)
+    loop = SyncLoop(client, on_config, on_full_update, on_event, AsyncMock())
     loop.start()
     # Give the sync loop time to complete the config + full_update phases
     await asyncio.sleep(0.1)
@@ -112,7 +155,7 @@ async def test_inputs_fetched_via_rest() -> None:
     client.get_input_configurations.return_value = rest_inputs
 
     on_config = MagicMock()
-    loop = SyncLoop(client, on_config, MagicMock(), MagicMock())
+    loop = SyncLoop(client, on_config, MagicMock(), MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -138,7 +181,7 @@ async def test_collect_config_buffers_change_events() -> None:
     on_full_update = MagicMock()
     on_event = MagicMock()
 
-    loop = SyncLoop(client, on_config, on_full_update, on_event)
+    loop = SyncLoop(client, on_config, on_full_update, on_event, AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -161,7 +204,7 @@ async def test_collect_config_timeout() -> None:
     on_full_update = MagicMock()
     on_event = MagicMock()
 
-    loop = SyncLoop(client, on_config, on_full_update, on_event)
+    loop = SyncLoop(client, on_config, on_full_update, on_event, AsyncMock())
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
@@ -190,7 +233,7 @@ async def test_full_sync_sequence() -> None:
     def track_full_update(*args):
         call_order.append("full_update")
 
-    loop = SyncLoop(client, track_config, track_full_update, MagicMock())
+    loop = SyncLoop(client, track_config, track_full_update, MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -227,7 +270,7 @@ async def test_v2_sync_without_ws_version() -> None:
     on_config = MagicMock()
     on_full_update = MagicMock()
 
-    loop = SyncLoop(client, on_config, on_full_update, MagicMock())
+    loop = SyncLoop(client, on_config, on_full_update, MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -247,7 +290,7 @@ async def test_v3_sync_with_ws_version() -> None:
 
     on_config = MagicMock()
 
-    loop = SyncLoop(client, on_config, MagicMock(), MagicMock())
+    loop = SyncLoop(client, on_config, MagicMock(), MagicMock(), AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -255,3 +298,18 @@ async def test_v3_sync_with_ws_version() -> None:
     config = on_config.call_args[0][0]
     assert config["VERSION"]["gateway"] == "1.2.3"
     client.get_version.assert_not_called()
+
+
+async def test_sync_calls_on_connect_after_login() -> None:
+    """The per-cycle coordinator setup callback runs after login."""
+    ws = FakeWS(_make_config_messages())
+    client = _make_client()
+    client.connect_events.return_value = ws
+    on_connect = AsyncMock()
+
+    loop = SyncLoop(client, MagicMock(), MagicMock(), MagicMock(), on_connect)
+    loop.start()
+    await asyncio.sleep(0.1)
+    await loop.stop()
+
+    on_connect.assert_awaited_once()

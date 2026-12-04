@@ -43,7 +43,7 @@ def deliver(
         "position": position,
         "updated_at": time.monotonic(),
     }
-    coordinator._signal_entity("SHUTTER_CHANGE", 0)
+    coordinator.signal_entity("SHUTTER_CHANGE", 0)
     cover._handle_om_event()
 
 

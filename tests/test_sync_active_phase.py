@@ -9,7 +9,6 @@ import aiohttp
 import pytest
 
 from custom_components.renson_smartliving.sync import SyncLoop
-from tests.fixtures import SAMPLE_OUTPUT_STATUS, SAMPLE_SHUTTER_STATUS, VERSION
 from tests.test_sync import FakeWS, _make_client, _make_config_messages, _make_ws_msg
 
 
@@ -24,7 +23,7 @@ async def test_active_phase_forwards_change_events() -> None:
     client.connect_events.return_value = ws
 
     on_event = MagicMock()
-    loop = SyncLoop(client, MagicMock(), MagicMock(), on_event)
+    loop = SyncLoop(client, MagicMock(), MagicMock(), on_event, AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -48,7 +47,7 @@ async def test_active_phase_ignores_non_change_events() -> None:
     client.connect_events.return_value = ws
 
     on_event = MagicMock()
-    loop = SyncLoop(client, MagicMock(), MagicMock(), on_event)
+    loop = SyncLoop(client, MagicMock(), MagicMock(), on_event, AsyncMock())
     loop.start()
     await asyncio.sleep(0.1)
     await loop.stop()
@@ -75,7 +74,7 @@ async def test_active_phase_ws_error_triggers_reconnect() -> None:
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("custom_components.renson_smartliving.sync.INITIAL_BACKOFF", 0.05)
-        loop = SyncLoop(client, on_config, MagicMock(), MagicMock())
+        loop = SyncLoop(client, on_config, MagicMock(), MagicMock(), AsyncMock())
         loop.start()
         await asyncio.sleep(0.3)
         await loop.stop()
@@ -107,7 +106,7 @@ async def test_active_phase_ws_close_returns_gracefully() -> None:
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("custom_components.renson_smartliving.sync.INITIAL_BACKOFF", 0.05)
-        loop = SyncLoop(client, on_config, MagicMock(), MagicMock())
+        loop = SyncLoop(client, on_config, MagicMock(), MagicMock(), AsyncMock())
         loop.start()
         await asyncio.sleep(0.3)
         await loop.stop()
